@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>私人教練會員管理</title>
+  <style>
+    :root { --bg: #f1f6ff; --panel: #ffffff; --border: #cfe3ff; --text: #0b1b3f; --muted: #5a6b8a; --primary: #2563eb; --primary-600: #1e52c7; --primary-50: #e6efff; color-scheme: light; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, "Microsoft JhengHei", "Noto Sans TC", "PingFang TC", sans-serif; }
+    .app { display: grid; grid-template-columns: 340px 1fr; min-height: 100vh; }
+    .sidebar { background: var(--panel); border-right: 1px solid var(--border); padding: 16px; }
+    .main { background: var(--panel); padding: 16px; }
+    h1 { font-size: 20px; margin: 0 0 12px; }
+    h2 { font-size: 16px; margin: 16px 0 8px; }
+    h3 { font-size: 15px; margin: 12px 0 8px; }
+    input, select, button { font-size: 14px; padding: 8px; }
+    input, select { width: 100%; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); color: var(--text); }
+    input:focus, select:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px var(--primary-50); }
+    button { border: none; border-radius: 8px; background: var(--primary); color: #fff; cursor: pointer; }
+    button:hover { background: var(--primary-600); }
+    .btn-danger { background: #dc2626; color: #fff; }
+    .btn-danger:hover { background: #b91c1c; }
+    label { display: block; margin: 6px 0; font-size: 13px; }
+    .list { display: grid; gap: 8px; }
+    .member-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; background: #fff; }
+    .member-item.active { border-color: var(--primary); background: var(--primary-50); }
+    .flex { display: flex; gap: 8px; align-items: center; }
+    .grid { display: grid; gap: 8px; }
+    .form-grid { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+    .grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .card { border: 1px solid var(--border); border-radius: 12px; padding: 12px; background: #fff; }
+    .muted { color: var(--muted); font-size: 12px; }
+    .pill { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; font-size: 12px; margin: 4px 6px 0 0; background: var(--primary-50); }
+    .section { margin-bottom: 14px; }
+    .table { width: 100%; border-collapse: collapse; }
+    .table th, .table td { border: 1px solid var(--border); padding: 6px 8px; font-size: 13px; text-align: left; }
+    @media (max-width: 900px) {
+      .app { grid-template-columns: 1fr; }
+      .sidebar { border-right: none; border-bottom: 1px solid var(--border); }
+    }
+  </style>
+  </head>
+<body>
+  <div class="app">
+    <div class="sidebar">
+      <h1>會員</h1>
+      <input id="searchMember" placeholder="搜尋會員姓名（支援部分關鍵字）">
+      <div id="memberList" class="list"></div>
+      <h2>新增會員</h2>
+      <form id="newMemberForm" class="grid form-grid">
+        <label>姓名<input name="name" required></label>
+        <label>性別
+          <select name="sex" required>
+            <option value="male">男</option>
+            <option value="female">女</option>
+          </select>
+        </label>
+        <label>年齡<input name="age" type="number" min="0" required></label>
+        <label>身高(cm)<input name="height" type="number" min="0" step="0.1" required></label>
+        <label>體重(kg)<input name="weight" type="number" min="0" step="0.1" required></label>
+        <label>體脂率(%)<input name="bodyFat" type="number" min="0" step="0.1"></label>
+        <button type="submit">建立</button>
+      </form>
+    </div>
+    <div class="main">
+      <div id="memberDetail"></div>
+    </div>
+  </div>
+  <script>
+    const storeKey = 'trainerAppData';
+    const $ = (s, r = document) => r.querySelector(s);
+    const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+    const id = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
+    const today = () => new Date().toISOString().slice(0, 10);
+    const bmi = (w, h) => {
+      const m = h / 100;
+      if (!w || !h || m === 0) return null;
+      return +(w / (m * m)).toFixed(2);
+    };
+    const bmr = (w, h, a, s) => {
+      if (!w || !h || !a || !s) return null;
+      const v = 10 * w + 6.25 * h - 5 * a + (s === 'male' ? 5 : -161);
+      return +v.toFixed(0);
+    };
+    const load = () => {
+      try { return JSON.parse(localStorage.getItem(storeKey)) || { members: [], selectedId: null }; } catch { return { members: [], selectedId: null }; }
+    };
+    const save = (data) => { localStorage.setItem(storeKey, JSON.stringify(data)); };
+    let app = load();
+    if (!app.selectedId && app.members.length) app.selectedId = app.members[0].id;
+    const setSelected = (mid) => { app.selectedId = mid; save(app); render(); };
+    const memberById = (mid) => app.members.find(x => x.id === mid);
+    const upsertSession = (m, date) => {
+      let s = m.sessions.find(x => x.date === date);
+      if (!s) { s = { id: id(), date, exercises: [] }; m.sessions.push(s); }
+      return s;
+    };
+    const renderMembers = () => {
+      const list = $('#memberList');
+      list.innerHTML = '';
+      const q = ($('#searchMember')?.value || '').trim().toLowerCase();
+      const rows = app.members.filter(m => m.name.toLowerCase().includes(q));
+      rows.forEach(m => {
+        const el = document.createElement('div');
+        el.className = 'member-item' + (app.selectedId === m.id ? ' active' : '');
+        el.innerHTML = '<div style="flex:1 1 auto;"><div><strong>' + m.name + '</strong></div><div class="muted">' + (m.goals.join('、') || '無目標') + '</div></div><button class="btn-danger" data-del="'+m.id+'">刪除</button>';
+        el.onclick = (ev) => {
+          if (ev.target.matches('button[data-del]')) return;
+          setSelected(m.id);
+        };
+        el.querySelector('button[data-del]').onclick = () => {
+          if (!confirm('確定刪除此會員？此動作無法復原')) return;
+          app.members = app.members.filter(x => x.id !== m.id);
+          if (app.selectedId === m.id) app.selectedId = app.members.length ? app.members[0].id : null;
+          save(app); render();
+        };
+        list.appendChild(el);
+      });
+    };
+    const renderDetail = () => {
+      const c = $('#memberDetail');
+      const m = memberById(app.selectedId);
+      if (!m) {
+        c.innerHTML = '<div class="muted">請從左側選擇會員，或建立新會員</div>';
+        return;
+      }
+      const latest = m.measurements.slice().sort((a,b)=>b.date.localeCompare(a.date))[0] || null;
+      const prev = m.measurements.slice().sort((a,b)=>b.date.localeCompare(a.date))[1] || null;
+      const diff = (a, b) => a != null && b != null ? +(a - b).toFixed(2) : null;
+      c.innerHTML = ''
+        + '<div class="section card">'
+        + '<div class="flex" style="justify-content: space-between;"><h2 style="margin:0">' + m.name + '</h2><button id="deleteMemberBtn" class="btn-danger">刪除會員</button></div>'
+        + '<div class="grid grid-4">'
+        + '<div><div class="muted">性別</div><div>' + (m.sex === 'male' ? '男' : '女') + '</div></div>'
+        + '<div><div class="muted">年齡</div><div>' + m.age + '</div></div>'
+        + '<div><div class="muted">身高(cm)</div><div>' + (latest ? latest.height : '') + '</div></div>'
+        + '<div><div class="muted">體重(kg)</div><div>' + (latest ? latest.weight : '') + '</div></div>'
+        + '<div><div class="muted">BMI</div><div>' + (latest && latest.bmi != null ? latest.bmi : '') + '</div></div>'
+        + '<div><div class="muted">BMR</div><div>' + (latest && latest.bmr != null ? latest.bmr : '') + '</div></div>'
+        + '<div><div class="muted">體脂(%)</div><div>' + (latest && latest.bodyFat != null ? latest.bodyFat : '') + '</div></div>'
+        + '<div><div class="muted">最近量測日期</div><div>' + (latest ? latest.date : '') + '</div></div>'
+        + '</div>'
+        + '</div>'
+        + '<div class="section card">'
+        + '<h3>目標</h3>'
+        + '<div>' + (m.goals.map((g,i)=>'<span class="pill">'+g+'<button data-goal="'+i+'">刪除</button></span>').join('') || '<span class="muted">尚未設定</span>') + '</div>'
+        + '<div class="actions"><input id="goalInput" placeholder="新增目標"><button id="addGoalBtn">加入</button></div>'
+        + '</div>'
+        + '<div class="section card">'
+        + '<h3>量測</h3>'
+        + '<form id="measureForm" class="grid form-grid">'
+        + '<label>日期<input name="date" type="date" value="'+today()+'" required></label>'
+        + '<label>身高(cm)<input name="height" type="number" step="0.1" value="'+(latest?latest.height:'')+'" required></label>'
+        + '<label>體重(kg)<input name="weight" type="number" step="0.1" value="'+(latest?latest.weight:'')+'" required></label>'
+        + '<label>體脂(%)<input name="bodyFat" type="number" step="0.1" value="'+(latest&&latest.bodyFat!=null?latest.bodyFat:'')+'"></label>'
+        + '<button type="submit">紀錄量測</button>'
+        + '</form>'
+        + '<h3>量測紀錄</h3>'
+        + '<table class="table"><thead><tr><th>日期</th><th>身高</th><th>體重</th><th>BMI</th><th>BMR</th><th>體脂</th></tr></thead><tbody>'
+        + (m.measurements.slice().sort((a,b)=>b.date.localeCompare(a.date)).map(x=>'<tr><td>'+x.date+'</td><td>'+x.height+'</td><td>'+x.weight+'</td><td>'+(x.bmi!=null?x.bmi:'')+'</td><td>'+(x.bmr!=null?x.bmr:'')+'</td><td>'+(x.bodyFat!=null?x.bodyFat:'')+'</td></tr>').join(''))
+        + '</tbody></table>'
+        + '<h3>前後比較</h3>'
+        + '<div class="grid grid-4">'
+        + '<div><div class="muted">與前次體重差</div><div>' + (latest && prev && diff(latest.weight, prev.weight) != null ? diff(latest.weight, prev.weight) + ' kg' : '不足資料') + '</div></div>'
+        + '<div><div class="muted">與前次BMI差</div><div>' + (latest && prev && diff(latest.bmi, prev.bmi) != null ? diff(latest.bmi, prev.bmi) : '不足資料') + '</div></div>'
+        + '<div><div class="muted">與前次BMR差</div><div>' + (latest && prev && diff(latest.bmr, prev.bmr) != null ? diff(latest.bmr, prev.bmr) : '不足資料') + '</div></div>'
+        + '<div><div class="muted">與前次體脂差</div><div>' + (latest && prev && diff(latest.bodyFat, prev.bodyFat) != null ? diff(latest.bodyFat, prev.bodyFat) + ' %' : '不足資料') + '</div></div>'
+        + '</div>'
+        + '</div>'
+        + '<div class="section card">'
+        + '<h3>課程紀錄</h3>'
+        + '<form id="sessionForm" class="grid form-grid">'
+        + '<label>日期<input name="date" type="date" value="'+today()+'" required></label>'
+        + '<label>課目名稱<input name="name" placeholder="高拉滑輪" required></label>'
+        + '<label>重量(kg)<input name="weight" type="number" step="0.1" required></label>'
+        + '<label>組數<input name="sets" type="number" min="1" required></label>'
+        + '<label>每組次數<input name="reps" type="number" min="1" required></label>'
+        + '<button type="submit">加入</button>'
+        + '</form>'
+        + '<div id="sessionList"></div>'
+        + '</div>';
+      $$('#memberDetail button[data-goal]').forEach(b=>{
+        b.onclick = () => {
+          const i = +b.getAttribute('data-goal');
+          m.goals.splice(i,1);
+          save(app); render();
+        };
+      });
+      $('#deleteMemberBtn').onclick = () => {
+        if (!confirm('確定刪除此會員？此動作無法復原')) return;
+        app.members = app.members.filter(x => x.id !== m.id);
+        app.selectedId = app.members.length ? app.members[0].id : null;
+        save(app); render();
+      };
+      $('#addGoalBtn').onclick = () => {
+        const v = $('#goalInput').value.trim();
+        if (!v) return;
+        m.goals.push(v);
+        $('#goalInput').value = '';
+        save(app); render();
+      };
+      $('#measureForm').onsubmit = (e) => {
+        e.preventDefault();
+        const f = e.target;
+        const date = f.date.value;
+        const height = +f.height.value;
+        const weight = +f.weight.value;
+        const bodyFat = f.bodyFat.value ? +f.bodyFat.value : null;
+        const x = { id: id(), date, height, weight, bodyFat, bmi: bmi(weight, height), bmr: bmr(weight, height, m.age, m.sex) };
+        m.measurements.push(x);
+        save(app); render();
+      };
+      $('#sessionForm').onsubmit = (e) => {
+        e.preventDefault();
+        const f = e.target;
+        const date = f.date.value;
+        const s = upsertSession(m, date);
+        s.exercises.push({ id: id(), name: f.name.value.trim(), weight: +f.weight.value, sets: +f.sets.value, reps: +f.reps.value });
+        f.name.value = '';
+        f.weight.value = '';
+        f.sets.value = '';
+        f.reps.value = '';
+        save(app); render();
+      };
+      const sessions = m.sessions.slice().sort((a,b)=>b.date.localeCompare(a.date));
+      const sl = $('#sessionList');
+      sl.innerHTML = sessions.map(s=>'<div class="card"><div class="flex"><strong>'+s.date+'</strong><span class="muted">共 '+s.exercises.length+' 項</span></div><table class="table"><thead><tr><th>課目</th><th>重量(kg)</th><th>組數</th><th>每組次數</th><th></th></tr></thead><tbody>'+s.exercises.map(x=>'<tr><td>'+x.name+'</td><td>'+x.weight+'</td><td>'+x.sets+'</td><td>'+x.reps+'</td><td><button class="btn-danger" data-del="'+x.id+'" data-date="'+s.date+'">刪除</button></td></tr>').join('')+'</tbody></table></div>').join('');
+      $$('#sessionList button[data-del]').forEach(b=>{
+        b.onclick = () => {
+          const sid = b.getAttribute('data-date');
+          const eid = b.getAttribute('data-del');
+          const s = m.sessions.find(x=>x.date===sid);
+          if (!s) return;
+          s.exercises = s.exercises.filter(x=>x.id!==eid);
+          save(app); render();
+        };
+      });
+    };
+    const render = () => { renderMembers(); renderDetail(); };
+    $('#searchMember').oninput = () => { renderMembers(); };
+    $('#newMemberForm').onsubmit = (e) => {
+      e.preventDefault();
+      const f = e.target;
+      const name = f.name.value.trim();
+      const sex = f.sex.value;
+      const age = +f.age.value;
+      const height = +f.height.value;
+      const weight = +f.weight.value;
+      const bodyFat = f.bodyFat.value ? +f.bodyFat.value : null;
+      const m = { id: id(), name, sex, age, goals: [], measurements: [], sessions: [] };
+      const date = today();
+      const meas = { id: id(), date, height, weight, bodyFat, bmi: bmi(weight, height), bmr: bmr(weight, height, age, sex) };
+      m.measurements.push(meas);
+      app.members.push(m);
+      save(app);
+      f.reset();
+      $('#searchMember').value = '';
+      setSelected(m.id);
+    };
+    render();
+  </script>
+</body>
+</html>
